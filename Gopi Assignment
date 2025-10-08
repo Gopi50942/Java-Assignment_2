@@ -1,0 +1,600 @@
+package com.gym;
+
+import java.time.LocalDate;
+
+import java.time.format.DateTimeFormatter;
+
+import java.util.*;
+
+/**
+
+Single-file Java console application for Gym Membership & Billing
+
+One package: com.gym
+
+One public class: GymApp (contains static inner classes for all entities)
+
+
+*/
+
+public class GymApp {
+
+private static Scanner sc = new Scanner(System.in);
+
+private static List<Member> members = new ArrayList<>();
+
+private static List<Plan> plans = new ArrayList<>();
+
+private static List<Trainer> trainers = new ArrayList<>();
+
+private static List<Invoice> invoices = new ArrayList<>();
+
+private static int memberCounter = 1;
+
+private static int planCounter = 1;
+
+private static int trainerCounter = 1;
+
+private static DateTimeFormatter FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd");
+
+
+
+public static void main(String[] args) {
+
+    seedDemo();
+
+    boolean running = true;
+
+    while (running) {
+
+        System.out.println("\n--- Gym Membership & Billing ---");
+
+        System.out.println("1. Add Member");
+
+        System.out.println("2. Add Plan");
+
+        System.out.println("3. Start or Renew Subscription");
+
+        System.out.println("4. Record Attendance");
+
+        System.out.println("5. Generate Invoice");
+
+        System.out.println("6. Record Payment");
+
+        System.out.println("7. Display Members");
+
+        System.out.println("8. Exit");
+
+        System.out.print("Choose: ");
+
+        String choice = sc.nextLine().trim();
+
+        switch (choice) {
+
+            case "1": addMember(); break;
+
+            case "2": addPlan(); break;
+
+            case "3": startOrRenewSubscription(); break;
+
+            case "4": recordAttendance(); break;
+
+            case "5": generateInvoicePrompt(); break;
+
+            case "6": recordPaymentPrompt(); break;
+
+            case "7": displayMembers(); break;
+
+            case "8": running = false; break;
+
+            default: System.out.println("Invalid option. Try again.");
+
+        }
+
+    }
+
+    System.out.println("Goodbye!");
+
+}
+
+
+
+// ----------------- Menu actions -----------------
+
+private static void addMember() {
+
+    System.out.print("Member name: ");
+
+    String name = sc.nextLine().trim();
+
+    if (name.isEmpty()) { System.out.println("Name required."); return; }
+
+    System.out.print("Email: ");
+
+    String email = sc.nextLine().trim();
+
+    if (email.isEmpty()) { System.out.println("Email required."); return; }
+
+    Member m = new Member(memberCounter++, name, email);
+
+    members.add(m);
+
+    System.out.println("Added member: " + m);
+
+}
+
+
+
+private static void addPlan() {
+
+    System.out.print("Plan name: ");
+
+    String name = sc.nextLine().trim(); if (name.isEmpty()){ System.out.println("Name required."); return; }
+
+    System.out.print("Price per month: ");
+
+    String p = sc.nextLine().trim();
+
+    double price;
+
+    try { price = Double.parseDouble(p); if (price <= 0) throw new NumberFormatException(); } catch (Exception e) { System.out.println("Invalid price."); return; }
+
+    System.out.print("Penalty fee (flat) for late renewals: ");
+
+    double penalty = 0;
+
+    try { penalty = Double.parseDouble(sc.nextLine().trim()); if (penalty < 0) throw new NumberFormatException(); } catch (Exception e) { System.out.println("Invalid penalty. Set to 0."); penalty = 0; }
+
+    Plan plan = new Plan(planCounter++, name, price, penalty);
+
+    plans.add(plan);
+
+    System.out.println("Added plan: " + plan);
+
+}
+
+
+
+private static void startOrRenewSubscription() {
+
+    Member m = chooseMember(); if (m == null) return;
+
+    Plan p = choosePlan(); if (p == null) return;
+
+    System.out.print("Subscription months to purchase: ");
+
+    int months;
+
+    try { months = Integer.parseInt(sc.nextLine().trim()); if (months <= 0) throw new NumberFormatException(); } catch (Exception e) { System.out.println("Invalid months."); return; }
+
+    LocalDate startDate = LocalDate.now();
+
+    boolean late = false;
+
+    if (m.getSubscription() != null && m.getSubscription().isActive()) {
+
+        // extend
+
+        startDate = m.getSubscription().getValidUntil().plusDays(1);
+
+    } else if (m.getSubscription() != null && !m.getSubscription().isActive()) {
+
+        // renewing after expiry -> consider penalty when invoicing
+
+        late = true;
+
+        startDate = LocalDate.now();
+
+    }
+
+    LocalDate validUntil = startDate.plusMonths(months).minusDays(1);
+
+    Subscription sub = new Subscription(p, startDate, validUntil);
+
+    m.setSubscription(sub);
+
+    System.out.println("Subscription set: " + sub + (late?" (renewal after expiry — penalty may apply)":""));
+
+    // Immediately generate invoice for this subscription
+
+    Invoice inv = Invoice.forSubscription(m, months);
+
+    if (late) inv.applyPenalty(p.getPenalty());
+
+    invoices.add(inv);
+
+    System.out.println("Invoice generated (id="+inv.getId()+") — please pay to activate: \n" + inv.summary());
+
+}
+
+
+
+private static void recordAttendance() {
+
+    Member m = chooseMember(); if (m == null) return;
+
+    LocalDate date = LocalDate.now();
+
+    if (m.getSubscription() == null || !m.getSubscription().isActive()) {
+
+        System.out.println("Cannot record attendance: member does not have an active subscription.");
+
+        return;
+
+    }
+
+    AttendanceRecord ar = new AttendanceRecord(m.getId(), date);
+
+    m.getAttendance().add(ar);
+
+    System.out.println("Attendance recorded for " + m.getName() + " on " + date.format(FMT));
+
+}
+
+
+
+private static void generateInvoicePrompt() {
+
+    System.out.println("1. Generate invoice for existing unpaid invoice\n2. Generate manual invoice for member (e.g., penalty)");
+
+    String opt = sc.nextLine().trim();
+
+    if (opt.equals("1")) {
+
+        Invoice inv = chooseInvoice(false); if (inv==null) return; System.out.println(inv.summary());
+
+    } else if (opt.equals("2")) {
+
+        Member m = chooseMember(); if (m==null) return;
+
+        System.out.print("Description: "); String desc = sc.nextLine().trim();
+
+        System.out.print("Amount: "); double amt; try { amt = Double.parseDouble(sc.nextLine().trim()); } catch(Exception e){ System.out.println("Invalid amount."); return; }
+
+        Invoice inv = new Invoice(m.getId(), desc, amt);
+
+        invoices.add(inv);
+
+        System.out.println("Invoice created: " + inv.summary());
+
+    } else System.out.println("Invalid option.");
+
+}
+
+
+
+private static void recordPaymentPrompt() {
+
+    Invoice inv = chooseInvoice(true); if (inv==null) return;
+
+    if (inv.isPaid()) { System.out.println("Invoice already paid."); return; }
+
+    System.out.print("Payment amount: ");
+
+    double amt; try { amt = Double.parseDouble(sc.nextLine().trim()); } catch(Exception e){ System.out.println("Invalid amount."); return; }
+
+    Payment pay = new Payment(inv.getId(), amt, LocalDate.now());
+
+    inv.recordPayment(pay);
+
+    System.out.println("Payment recorded. Invoice status: " + (inv.isPaid()?"PAID":"PARTIAL/UNPAID"));
+
+    // if invoice was for subscription, update subscription status (already active but payments toggle activation in real-world)
+
+}
+
+
+
+private static void displayMembers() {
+
+    for (Member m : members) {
+
+        System.out.println(m.detailedString());
+
+    }
+
+}
+
+
+
+// ----------------- Helpers -----------------
+
+private static Member chooseMember() {
+
+    if (members.isEmpty()) { System.out.println("No members. Add one first."); return null; }
+
+    System.out.println("Members:");
+
+    for (Member m : members) System.out.println(m.getId()+": " + m.getName());
+
+    System.out.print("Choose member id: ");
+
+    try { int id = Integer.parseInt(sc.nextLine().trim()); for (Member m:members) if (m.getId()==id) return m; } catch(Exception e){}
+
+    System.out.println("Member not found."); return null;
+
+}
+
+private static Plan choosePlan() {
+
+    if (plans.isEmpty()) { System.out.println("No plans. Add one first."); return null; }
+
+    System.out.println("Plans:");
+
+    for (Plan p : plans) System.out.println(p.getId()+": " + p.getName() + " ("+p.getPrice()+"/month)");
+
+    System.out.print("Choose plan id: ");
+
+    try { int id = Integer.parseInt(sc.nextLine().trim()); for (Plan p:plans) if (p.getId()==id) return p; } catch(Exception e){}
+
+    System.out.println("Plan not found."); return null;
+
+}
+
+private static Invoice chooseInvoice(boolean unpaidOnly) {
+
+    if (invoices.isEmpty()) { System.out.println("No invoices."); return null; }
+
+    for (Invoice i: invoices) {
+
+        if (!unpaidOnly || !i.isPaid()) System.out.println(i.getId()+": Member#"+i.getMemberId()+" — " + i.getDescription()+" — " + (i.isPaid()?"PAID":"UNPAID"));
+
+    }
+
+    System.out.print("Choose invoice id: ");
+
+    try { int id = Integer.parseInt(sc.nextLine().trim()); for (Invoice i:invoices) if (i.getId()==id) return i; } catch(Exception e){}
+
+    System.out.println("Invoice not found."); return null;
+
+}
+
+
+
+private static void seedDemo() {
+
+    plans.add(new Plan(planCounter++, "Basic", 500, 50));
+
+    plans.add(new Plan(planCounter++, "Premium", 1200, 100));
+
+    trainers.add(new Trainer(trainerCounter++, "Ravi"));
+
+}
+
+
+
+// ----------------- Entities (as static inner classes) -----------------
+
+public static class Member {
+
+    private int id;
+
+    private String name;
+
+    private String email;
+
+    private Subscription subscription;
+
+    private List<AttendanceRecord> attendance = new ArrayList<>();
+
+
+
+    public Member(int id, String name, String email) { this.id = id; this.name = name; this.email = email; }
+
+    public int getId(){return id;} public String getName(){return name;} public String getEmail(){return email;}
+
+    public Subscription getSubscription(){return subscription;} public void setSubscription(Subscription s){this.subscription=s;}
+
+    public List<AttendanceRecord> getAttendance(){return attendance;}
+
+    public String toString(){ return id+":"+name+"<"+email+">"; }
+
+    public String detailedString(){
+
+        StringBuilder sb = new StringBuilder();
+
+        sb.append("Member: ").append(id).append(" - ").append(name).append(" ("+email+")\n");
+
+        if (subscription==null) sb.append("  Subscription: NONE\n"); else sb.append("  Subscription: ").append(subscription).append("\n");
+
+        sb.append("  Attendance records: ").append(attendance.size()).append("\n");
+
+        return sb.toString();
+
+    }
+
+}
+
+
+
+public static class Plan {
+
+    private int id;
+
+    private String name;
+
+    private double price; // per month
+
+    private double penalty; // flat
+
+    public Plan(int id,String name,double price,double penalty){this.id=id;this.name=name;this.price=price;this.penalty=penalty;}
+
+    public int getId(){return id;} public String getName(){return name;} public double getPrice(){return price;} public double getPenalty(){return penalty;}
+
+    public String toString(){ return id+":"+name+" ("+price+"/mo)"; }
+
+}
+
+
+
+public static class Subscription {
+
+    private Plan plan;
+
+    private LocalDate validFrom;
+
+    private LocalDate validUntil;
+
+    public Subscription(Plan plan, LocalDate from, LocalDate until){this.plan=plan;this.validFrom=from;this.validUntil=until;}
+
+    public boolean isActive(){ return LocalDate.now().isBefore(validUntil.plusDays(1)); }
+
+    public LocalDate getValidUntil(){ return validUntil; }
+
+    public Plan getPlan(){ return plan; }
+
+    public String toString(){ return plan.getName()+" ["+validFrom.format(FMT)+" -> "+validUntil.format(FMT)+"]"; }
+
+}
+
+
+
+public static class AttendanceRecord {
+
+    private int memberId;
+
+    private LocalDate date;
+
+    public AttendanceRecord(int memberId, LocalDate date){this.memberId=memberId;this.date=date;}
+
+    public String toString(){ return "Member#"+memberId+" @"+date.format(FMT); }
+
+}
+
+
+
+public static class Invoice {
+
+    private static int COUNTER = 1;
+
+    private int id;
+
+    private int memberId;
+
+    private String description;
+
+    private double subtotal;
+
+    private double taxes; // percentage 18%
+
+    private double penalty;
+
+    private double total;
+
+    private boolean paid = false;
+
+    private List<Payment> payments = new ArrayList<>();
+
+
+
+    public Invoice(int memberId, String description, double subtotal){
+
+        this.id = COUNTER++;
+
+        this.memberId = memberId;
+
+        this.description = description;
+
+        this.subtotal = subtotal;
+
+        computeTotals();
+
+    }
+
+
+
+    // convenience: invoice generated for subscription purchase
+
+    public static Invoice forSubscription(Member m, int months){
+
+        double price = m.getSubscription().getPlan().getPrice();
+
+        double sub = price * months;
+
+        Invoice inv = new Invoice(m.getId(), "Subscription: " + m.getSubscription().getPlan().getName() + " ("+months+" months)", sub);
+
+        return inv;
+
+    }
+
+
+
+    private void computeTotals(){
+
+        this.taxes = round(subtotal * 0.18);
+
+        this.total = round(subtotal + taxes + penalty);
+
+    }
+
+    public void applyPenalty(double p){ this.penalty += p; computeTotals(); }
+
+    public void recordPayment(Payment pay){
+
+        payments.add(pay);
+
+        double paidSoFar = payments.stream().mapToDouble(Payment::getAmount).sum();
+
+        if (round(paidSoFar) >= round(total)) paid = true;
+
+    }
+
+    public boolean isPaid(){ return paid; }
+
+    public int getId(){ return id; }
+
+    public int getMemberId(){ return memberId; }
+
+    public String getDescription(){ return description; }
+
+    public String summary(){
+
+        StringBuilder sb = new StringBuilder();
+
+        sb.append("Invoice #").append(id).append(" for Member#").append(memberId).append("\n");
+
+        sb.append("Description: ").append(description).append("\n");
+
+        sb.append(String.format("Subtotal: %.2f\nTaxes (18%%): %.2f\nPenalty: %.2f\n", subtotal, taxes, penalty));
+
+        sb.append(String.format("Total: %.2f\nStatus: %s\n", total, (paid?"PAID":"UNPAID")));
+
+        return sb.toString();
+
+    }
+
+    private double round(double v){ return Math.round(v*100.0)/100.0; }
+
+}
+
+
+
+public static class Payment {
+
+    private int invoiceId;
+
+    private double amount;
+
+    private LocalDate date;
+
+    public Payment(int invoiceId, double amount, LocalDate date){this.invoiceId=invoiceId;this.amount=amount;this.date=date;}
+
+    public double getAmount(){ return amount; }
+
+    public String toString(){ return "Payment: " + amount + " on " + date.format(FMT); }
+
+}
+
+
+
+public static class Trainer {
+
+    private int id; private String name;
+
+    public Trainer(int id, String name){this.id=id; this.name=name;}
+
+    public String toString(){ return id+":"+name; }
+
+}
+
+}
